@@ -6,7 +6,10 @@ import { FitSync } from 'src/fitSync';
 import { showFileOpsRecord, showUnappliedConflicts } from 'src/utils';
 import { VaultOperations } from 'src/vaultOps';
 
+export type GitProviderType = "github" | "gitlab" | "bitbucket" | "gitea";
+
 export interface FitSettings {
+	gitProvider: GitProviderType;
 	pat: string;
 	owner: string;
 	avatarUrl: string;
@@ -20,6 +23,7 @@ export interface FitSettings {
 }
 
 const DEFAULT_SETTINGS: FitSettings = {
+	gitProvider: "github",
 	pat: "",
 	owner: "",
 	avatarUrl: "",
@@ -29,7 +33,7 @@ const DEFAULT_SETTINGS: FitSettings = {
 	checkEveryXMinutes: 5,
 	autoSync: "off",
 	notifyChanges: true,
-	notifyConflicts: true	
+	notifyConflicts: true
 }
 
 

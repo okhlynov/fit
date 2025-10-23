@@ -1,21 +1,23 @@
-## FIT Plugin - Layered Architecture
+# Architecture
 
-This document describes the new layered architecture that supports multiple git providers.
+## Overview
 
-## Architecture Overview
+FIT (File gIT sync) uses a layered architecture with clear separation of concerns, enabling multi-git-provider support and maintainability.
+
+## Architectural Layers
 
 ```
 ┌─────────────────────────────────────────────────────────────────┐
-│  Presentation Layer (main.ts, fitSetting.ts)                   │
+│  Presentation Layer (main.ts, fitSetting.ts, fitNotice.ts)     │
 │  - Plugin lifecycle management                                   │
 │  - User interface and settings                                  │
-│  - Notifications and user feedback                              │
+│  - User notifications                                           │
 └─────────────────────────────────────────────────────────────────┘
                              ↓
 ┌─────────────────────────────────────────────────────────────────┐
 │  Application Layer (application/services/)                      │
 │  - SyncService: Orchestrates sync operations                    │
-│  - ConflictResolverService: Handles conflict detection/resolution│
+│  - ConflictResolverService: Handles conflict resolution         │
 └─────────────────────────────────────────────────────────────────┘
                              ↓
 ┌─────────────────────────────────────────────────────────────────┐
@@ -30,213 +32,278 @@ This document describes the new layered architecture that supports multiple git 
 │  │ Git Providers              │  │ Local Repository          │ │
 │  │ - GitHubRepository         │  │ - ObsidianVaultRepository │ │
 │  │ - GitLabRepository (future)│  │                           │ │
-│  │ - BitbucketRepo (future)   │  │                           │ │
+│  │ - Bitbucket (future)       │  │                           │ │
 │  └────────────────────────────┘  └───────────────────────────┘ │
 │  GitProviderFactory                                             │
 └─────────────────────────────────────────────────────────────────┘
 ```
 
-## Layer Descriptions
-
-### 1. Presentation Layer
-- **Location:** `main.ts`, `fitSetting.ts`, `fitNotice.ts`
-- **Responsibility:** User interface, plugin lifecycle, user notifications
-- **Dependencies:** Application layer services
-
-### 2. Application Layer
-- **Location:** `src/application/services/`
-- **Responsibility:** Business logic orchestration, use cases
-- **Key Components:**
-  - **SyncService**: Main sync orchestration logic
-  - **ConflictResolverService**: Conflict detection and resolution
-
-### 3. Domain Layer
-- **Location:** `src/domain/`
-- **Responsibility:** Core business models and repository interfaces
-- **Key Components:**
-  - **Models**: `FileChange`, `SyncState`, `SyncResult`
-  - **Repository Interfaces**: `IGitRepository`, `ILocalRepository`
-
-### 4. Infrastructure Layer
-- **Location:** `src/infrastructure/`
-- **Responsibility:** External service implementations
-- **Key Components:**
-  - **Git Providers**: GitHub, GitLab (future), Bitbucket (future)
-  - **Local Repository**: Obsidian Vault implementation
-  - **GitProviderFactory**: Creates appropriate git provider instance
-
-## Key Design Patterns
+## Core Design Decisions
 
 ### 1. Repository Pattern
-Abstracts data access logic through interfaces:
-- `IGitRepository`: Git operations (provider-agnostic)
-- `ILocalRepository`: Local file operations (platform-agnostic)
 
-### 2. Factory Pattern
-`GitProviderFactory` creates the appropriate git provider based on configuration.
+**Decision**: Separate data access logic behind interfaces.
 
-### 3. Dependency Injection
-Services receive dependencies through constructor injection, making them testable and loosely coupled.
+**Rationale**:
+- Abstracts git operations to support multiple providers
+- Makes code testable by allowing mock implementations
+- Separates business logic from infrastructure concerns
 
-### 4. Strategy Pattern
-Different sync strategies (push, pull, bidirectional, with conflicts) handled through the same interface.
+**Interfaces**:
+- `IGitRepository`: Git provider operations (GitHub, GitLab, etc.)
+- `ILocalRepository`: Local file system operations (Obsidian, VS Code, etc.)
 
-## Adding a New Git Provider
+### 2. Factory Pattern for Providers
 
-To add support for a new git provider (e.g., GitLab):
+**Decision**: Use `GitProviderFactory` to instantiate git providers.
 
-1. **Create Provider Implementation**
-   ```typescript
-   // src/infrastructure/git/providers/GitLabRepository.ts
-   import { IGitRepository } from "../../../domain/repositories/IGitRepository";
+**Rationale**:
+- Single point for provider creation
+- Easy to add new providers without modifying existing code
+- Runtime provider selection based on user configuration
 
-   export class GitLabRepository implements IGitRepository {
-       // Implement all IGitRepository methods using GitLab API
-   }
-   ```
-
-2. **Update Factory**
-   ```typescript
-   // src/infrastructure/git/GitProviderFactory.ts
-   case "gitlab":
-       return new GitLabRepository(config, deviceName);
-   ```
-
-3. **Update Settings UI**
-   - Add provider selection dropdown
-   - Provider-specific configuration fields
-
-## Migration from Old Architecture
-
-### Old Structure
-```
-fit.ts           → Mixed GitHub API + local operations + business logic
-fitSync.ts       → Sync orchestration + conflict resolution
-fitPush/Pull.ts  → Push/pull operations
-vaultOps.ts      → Local file operations
+**Usage**:
+```typescript
+const gitRepo = GitProviderFactory.create({
+    providerType: "github",  // or "gitlab", "bitbucket", etc.
+    config: {
+        owner: "username",
+        repository: "repo-name",
+        branch: "main",
+        credentials: { type: "token", token: "..." }
+    }
+});
 ```
 
-### New Structure
-```
-infrastructure/
-  git/providers/GitHubRepository.ts     → GitHub API only
-  local/ObsidianVaultRepository.ts      → Local operations only
+### 3. Layered Architecture
 
-application/services/
-  SyncService.ts                        → Sync orchestration
-  ConflictResolverService.ts            → Conflict resolution
+**Decision**: Strict layer separation with dependency flow: Presentation → Application → Domain ← Infrastructure
 
-domain/
-  models/                               → Domain models
-  repositories/                         → Repository interfaces
-```
+**Rationale**:
+- **Domain Layer**: Contains no external dependencies, pure business logic
+- **Application Layer**: Orchestrates domain objects, no UI or infrastructure knowledge
+- **Infrastructure Layer**: Implements domain interfaces, contains all external dependencies
+- **Presentation Layer**: Only layer that knows about Obsidian plugin API
 
-## Benefits of New Architecture
+**Dependency Rule**: Inner layers (Domain) never depend on outer layers (Infrastructure, Presentation).
 
-1. **Multi-Provider Support**: Easy to add GitLab, Bitbucket, Gitea, etc.
-2. **Separation of Concerns**: Each layer has single responsibility
-3. **Testability**: Dependencies injected, easy to mock
-4. **Maintainability**: Clear boundaries, easy to locate logic
-5. **Extensibility**: New features don't require changes to core logic
+### 4. Domain Models
 
-## State Management
+**Decision**: Use rich domain models with behavior, not just data containers.
 
-The `SyncService` maintains state through `SyncStateStore`:
+**Models**:
+- `FileChange`: Represents a file change with helper methods (`isLocal()`, `isRemote()`, `conflictsWith()`)
+- `SyncState`: Represents sync state with business logic (`requiresPush()`, `requiresPull()`, `hasConflicts()`)
+- `SyncResult`: Operation result with analysis methods (`getSuccessfulOperations()`, `getDurationMs()`)
+
+**Rationale**: Encapsulates business rules within domain objects.
+
+### 5. State Management
+
+**Decision**: Track three types of state to detect changes.
+
+**State Types**:
 ```typescript
 interface SyncStateStore {
     localSha: Record<string, string>;      // Current local file hashes
     remoteSha: Record<string, string>;     // Last known remote hashes
-    remoteCommitSha: string | null;        // Last known remote commit
+    remoteCommitSha: string | null;        // Last known commit SHA
 }
 ```
 
-This state is persisted by the plugin and used to detect changes.
+**Rationale**: SHA-based change detection works across devices without file system watchers.
 
-## Sync Flow
+### 6. Conflict Resolution Strategy
 
-```
-User triggers sync
-    ↓
-SyncService.sync()
-    ↓
-analyzeSyncState()
-    ├─ Compute local file hashes
-    ├─ Fetch remote state
-    ├─ Detect local changes
-    ├─ Detect remote changes
-    └─ Detect conflicts
-    ↓
-Route to appropriate handler:
-    ├─ in_sync → Do nothing
-    ├─ local_ahead → push()
-    ├─ remote_ahead → pull()
-    ├─ diverged_compatible → bidirectionalSync()
-    └─ diverged_conflicted → syncWithConflicts()
-    ↓
-Update state store
-    ↓
-Return SyncResult
-```
+**Decision**: On conflicts, backup remote version to `_fit/` directory and push local changes.
 
-## File Operations Decision Logic
+**Rationale**:
+- Preserves both versions
+- Allows user to manually resolve conflicts
+- Never silently overwrite user's local work
 
-### Push Operation
-1. Analyze local changes vs stored state
-2. For each changed file:
-   - If deleted → Create tree node with null SHA
-   - If created/modified → Read file, create blob, create tree node
-3. Create git tree from nodes
-4. Create commit with message
-5. Update branch reference
-
-### Pull Operation
-1. Analyze remote changes vs stored state
-2. For each changed file:
-   - If deleted → Delete local file
-   - If created/modified → Fetch blob, write to local
-3. Batch update local files
-4. Update state
-
-### Conflict Resolution
+**Flow**:
 1. Detect files changed both locally and remotely
-2. For each conflict:
-   - Compare local vs remote content
-   - If same → Resolve automatically
-   - If different → Store remote version in `_fit/` folder
-3. Apply non-conflicting remote changes
-4. Push all local changes (user resolves conflicts manually later)
+2. Compare contents
+3. If different: Store remote version in `_fit/{original-path}`
+4. Apply non-conflicting remote changes
+5. Push all local changes (including conflicted files)
 
-## Testing Strategy
+## Synchronization Decision Logic
 
-### Unit Tests
-- Test each repository implementation independently
-- Mock dependencies using interfaces
-- Test domain models and their methods
+### Sync State Determination
 
-### Integration Tests
-- Test SyncService with mock repositories
-- Test ConflictResolverService with test data
-- Test GitProviderFactory provider selection
+```
+Analyze current state:
+  ↓
+  ├─ No local changes, no remote changes → IN_SYNC (do nothing)
+  ├─ Local changes only → LOCAL_AHEAD (push)
+  ├─ Remote changes only → REMOTE_AHEAD (pull)
+  ├─ Both changed, no file overlap → DIVERGED_COMPATIBLE (bidirectional)
+  └─ Both changed, same files → DIVERGED_CONFLICTED (resolve conflicts)
+```
 
-### E2E Tests
-- Test full sync flow with real Obsidian vault
-- Test with real GitHub repository (test account)
+### Push Operation Decision
 
-## Future Enhancements
+```
+For each local change:
+  ↓
+  ├─ File deleted?
+  │  ├─ Exists in remote? → Create tree node with sha: null (deletion marker)
+  │  └─ Not in remote? → Skip (no-op)
+  │
+  └─ File created/modified?
+     ├─ Read file from ILocalRepository
+     ├─ Determine encoding (binary → base64, text → utf-8)
+     ├─ Create blob via IGitRepository.createBlob()
+     ├─ Compare with remote sha
+     │  ├─ Same? → Skip (no-op)
+     │  └─ Different? → Create tree node with new sha
+     │
+     └─ Collect all tree nodes → Create tree → Create commit → Update ref
+```
 
-1. **Additional Providers**
-   - GitLab
-   - Bitbucket
-   - Gitea
-   - Azure DevOps
+### Pull Operation Decision
 
-2. **Advanced Features**
-   - Selective sync (ignore patterns)
-   - Merge strategies (theirs/ours/manual)
-   - Sync history and rollback
-   - Multi-branch support
+```
+For each remote change:
+  ↓
+  ├─ File deleted?
+  │  └─ Add to deletion list
+  │
+  └─ File created/modified?
+     ├─ Fetch blob via IGitRepository.getBlob()
+     ├─ Decode content (base64 or utf-8)
+     └─ Add to write list
 
-3. **Performance**
-   - Parallel file operations
-   - Incremental syncing
-   - Delta compression
+  ↓
+Apply batch update via ILocalRepository.batchUpdate(writeList, deleteList)
+```
+
+### Conflict Resolution Decision
+
+```
+For each conflicted file:
+  ↓
+  ├─ Both deleted? → Resolve automatically (no-op)
+  │
+  ├─ Contents identical? → Resolve automatically (no-op)
+  │
+  └─ Contents differ?
+     ├─ Determine file type (binary or text)
+     ├─ Write remote version to _fit/{path}
+     ├─ Filter remote change from pull list (keep local)
+     └─ Include local change in push list
+```
+
+## Directory Structure
+
+```
+src/
+├── domain/                           # Domain Layer
+│   ├── models/                       # Domain models
+│   │   ├── FileChange.ts
+│   │   ├── SyncState.ts
+│   │   └── SyncResult.ts
+│   ├── repositories/                 # Repository interfaces
+│   │   ├── IGitRepository.ts
+│   │   └── ILocalRepository.ts
+│   └── index.ts
+│
+├── application/                      # Application Layer
+│   ├── services/
+│   │   ├── SyncService.ts
+│   │   └── ConflictResolverService.ts
+│   └── index.ts
+│
+├── infrastructure/                   # Infrastructure Layer
+│   ├── git/
+│   │   ├── providers/
+│   │   │   ├── GitHubRepository.ts
+│   │   │   └── (future: GitLabRepository.ts)
+│   │   └── GitProviderFactory.ts
+│   ├── local/
+│   │   └── ObsidianVaultRepository.ts
+│   └── index.ts
+│
+├── presentation/                     # Presentation Layer
+│   └── FitPluginAdapter.ts
+│
+└── shared/                           # Shared utilities
+    └── utils.ts
+```
+
+## Adding New Git Providers
+
+To add a new git provider (e.g., GitLab, Bitbucket, Gitea):
+
+### 1. Implement Repository Interface
+
+Create `src/infrastructure/git/providers/{Provider}Repository.ts`:
+
+```typescript
+import { IGitRepository, GitRepositoryConfig } from "../../../domain/repositories/IGitRepository";
+
+export class GitLabRepository implements IGitRepository {
+    constructor(config: GitRepositoryConfig, deviceName: string) {
+        // Initialize GitLab API client
+    }
+
+    // Implement all IGitRepository methods
+    async getUser() { /* ... */ }
+    async getBranchCommitSha() { /* ... */ }
+    async createCommit() { /* ... */ }
+    // ... etc
+}
+```
+
+### 2. Register in Factory
+
+Update `src/infrastructure/git/GitProviderFactory.ts`:
+
+```typescript
+case "gitlab":
+    return new GitLabRepository(config, deviceName);
+```
+
+### 3. Update Factory Methods
+
+Add to `getImplementedProviders()`:
+
+```typescript
+static getImplementedProviders(): GitProviderType[] {
+    return ["github", "gitlab"];
+}
+```
+
+### 4. Update UI (Optional)
+
+Add provider-specific settings if needed.
+
+**That's it!** No changes required to domain or application layers.
+
+## Design Patterns Summary
+
+| Pattern | Location | Purpose |
+|---------|----------|---------|
+| Repository | `domain/repositories/` | Abstract data access |
+| Factory | `infrastructure/git/GitProviderFactory.ts` | Provider instantiation |
+| Adapter | `presentation/FitPluginAdapter.ts` | Bridge architecture to plugin |
+| Dependency Injection | All services | Loose coupling |
+| Strategy | `application/services/SyncService.ts` | Different sync strategies |
+
+## Key Architectural Principles
+
+1. **Separation of Concerns**: Each layer has a single, well-defined responsibility
+2. **Dependency Inversion**: Depend on abstractions (interfaces), not implementations
+3. **Open/Closed Principle**: Open for extension (new providers), closed for modification
+4. **Interface Segregation**: Focused interfaces (`IGitRepository`, `ILocalRepository`)
+5. **Single Responsibility**: Each class has one reason to change
+
+## Benefits of This Architecture
+
+1. **Multi-Provider Support**: Add new git providers easily
+2. **Testability**: Mock interfaces for unit testing
+3. **Maintainability**: Clear boundaries, easy to locate logic
+4. **Extensibility**: Add features without modifying existing code
+5. **Platform Independence**: Can support different local storage platforms

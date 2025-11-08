@@ -257,24 +257,13 @@ export default class FitPlugin extends Plugin {
 	}
 
 	async loadSettings() {
-		const userSetting = await this.loadData()
-		const settings = Object.assign({}, DEFAULT_SETTINGS, userSetting);
-		const settingsObj: FitSettings = Object.keys(DEFAULT_SETTINGS).reduce(
-			(obj, key: keyof FitSettings) => {
-				if (settings.hasOwnProperty(key)) {
-					if (key == "checkEveryXMinutes") {
-						obj[key] = Number(settings[key]);
-					} 
-					else if (key === "notifyChanges" || key === "notifyConflicts") {
-						obj[key] = Boolean(settings[key]);
-					}
-					else {
-						obj[key] = settings[key];
-					}
-				}
-				return obj;
-			}, {} as FitSettings);
-		this.settings = settingsObj
+		this.settings = Object.assign({}, DEFAULT_SETTINGS, await this.loadData());
+		// Ensure proper types for non-string fields that may need type coercion from JSON
+		// String fields (gitProvider, pat, owner, avatarUrl, repo, branch, deviceName, autoSync)
+		// are handled correctly by Object.assign and don't need explicit conversion
+		this.settings.checkEveryXMinutes = Number(this.settings.checkEveryXMinutes);
+		this.settings.notifyChanges = Boolean(this.settings.notifyChanges);
+		this.settings.notifyConflicts = Boolean(this.settings.notifyConflicts);
 	}
 
 	async loadLocalStore() {

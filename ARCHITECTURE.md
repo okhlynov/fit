@@ -4,6 +4,48 @@
 
 FIT (File gIT sync) uses a layered architecture with clear separation of concerns, enabling multi-git-provider support and maintainability.
 
+## Unified Repository Interface (New)
+
+FIT now provides a **unified repository interface** (`IRepository`) that abstracts both local and git-based repositories behind a common API. This design treats the project as **"syncing between repositories"** rather than "syncing between local and git".
+
+### Key Innovation
+
+Git-specific concepts (blobs, trees, commits, refs) are **internal implementation details** hidden behind a high-level interface. All repositories, whether local or remote, support the same operations:
+
+```typescript
+interface IRepository {
+    readFile(path: string): Promise<RepositoryFile>;
+    writeFile(path: string, content: string, encoding): Promise<FileOperationResult>;
+    listFiles(excludePatterns?: string[]): Promise<string[]>;
+    computeAllFileHashes(excludePatterns?: string[]): Promise<Record<string, string>>;
+    batchUpdate(filesToWrite, filesToDelete): Promise<FileOperationResult[]>;
+    detectChanges(current, previous): FileChange[];
+    getState(): Promise<RepositoryState>;
+    commit(message: string): Promise<string>;
+}
+```
+
+### Benefits
+
+1. **Sync Any Repository Types**: Local ↔ Git, Git ↔ Git, Local ↔ Local
+2. **Simplified Application Logic**: No need to handle git-specific operations in SyncService
+3. **Clearer Abstraction**: Implementation details hidden from domain layer
+4. **Backward Compatible**: Old interfaces (`IGitRepository`, `ILocalRepository`) still work
+
+See [docs/UNIFIED_REPOSITORY_ARCHITECTURE.md](docs/UNIFIED_REPOSITORY_ARCHITECTURE.md) for complete details.
+
+### Usage
+
+```typescript
+// Create repositories
+const source = RepositoryFactory.create({ type: "local", ... });
+const target = RepositoryFactory.create({ type: "git", gitProvider: "github", ... });
+
+// Sync
+const syncService = new SyncService(source, target);
+await syncService.sync();
+```
+
 ## Architectural Layers
 
 ```
@@ -23,18 +65,21 @@ FIT (File gIT sync) uses a layered architecture with clear separation of concern
 ┌─────────────────────────────────────────────────────────────────┐
 │  Domain Layer (domain/)                                          │
 │  - Models: FileChange, SyncState, SyncResult                    │
-│  - Repository Interfaces: IGitRepository, ILocalRepository      │
+│  - Repository Interfaces: IRepository (unified)                 │
+│  - Legacy Interfaces: IGitRepository, ILocalRepository          │
 └─────────────────────────────────────────────────────────────────┘
                              ↓
 ┌─────────────────────────────────────────────────────────────────┐
 │  Infrastructure Layer (infrastructure/)                          │
+│  ┌────────────────────────────────────────────────────────────┐ │
+│  │ RepositoryFactory (creates IRepository instances)          │ │
+│  └────────────────────────────────────────────────────────────┘ │
 │  ┌────────────────────────────┐  ┌───────────────────────────┐ │
-│  │ Git Providers              │  │ Local Repository          │ │
-│  │ - GitHubRepository         │  │ - ObsidianVaultRepository │ │
-│  │ - GitLabRepository (future)│  │                           │ │
-│  │ - Bitbucket (future)       │  │                           │ │
+│  │ Repository Adapters        │  │ Legacy Implementations    │ │
+│  │ - GitRepositoryAdapter     │  │ - GitHubRepository        │ │
+│  │ - LocalRepositoryAdapter   │  │ - ObsidianVaultRepository │ │
+│  │   (wrap legacy interfaces) │  │ - GitProviderFactory      │ │
 │  └────────────────────────────┘  └───────────────────────────┘ │
-│  GitProviderFactory                                             │
 └─────────────────────────────────────────────────────────────────┘
 ```
 
